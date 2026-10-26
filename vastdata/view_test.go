@@ -171,6 +171,39 @@ func TestIsS3View(t *testing.T) {
 	}
 }
 
+func TestRecordHasProtocol(t *testing.T) {
+	rec := Record{"protocols": []any{"S3", "DATABASE", "KAFKA"}}
+	assert.True(t, recordHasProtocol(rec, "DATABASE"))
+	assert.True(t, recordHasProtocol(rec, "KAFKA"))
+	assert.False(t, recordHasProtocol(rec, "NFS"))
+	assert.False(t, recordHasProtocol(nil, "DATABASE"))
+}
+
+func TestTfStateHasProtocol(t *testing.T) {
+	schema := rschema.Schema{Attributes: map[string]rschema.Attribute{
+		"protocols": rschema.SetAttribute{Optional: true, ElementType: types.StringType},
+		"bucket":    rschema.StringAttribute{Optional: true},
+	}}
+	raw := map[string]attr.Value{
+		"protocols": types.SetValueMust(types.StringType, []attr.Value{
+			types.StringValue("S3"),
+			types.StringValue("DATABASE"),
+			types.StringValue("KAFKA"),
+		}),
+		"bucket": types.StringValue("tf-kafka-repro-broker"),
+	}
+	ts := is.NewTFStateMust(raw, schema, nil)
+	assert.True(t, tfStateHasProtocol(ts, "DATABASE"))
+	assert.False(t, tfStateHasProtocol(ts, "NFS"))
+	assert.False(t, tfStateHasProtocol(nil, "DATABASE"))
+}
+
+func TestRecordAttrString(t *testing.T) {
+	assert.Equal(t, "kafka_topics", recordAttrString(Record{"name": "kafka_topics"}, "name"))
+	assert.Equal(t, "", recordAttrString(Record{}, "name"))
+	assert.Equal(t, "", recordAttrString(nil, "name"))
+}
+
 func TestView_hasCorsConfigured(t *testing.T) {
 	t.Parallel()
 	schema := viewCorsTestSchema()

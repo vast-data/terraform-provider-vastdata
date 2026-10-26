@@ -4,6 +4,11 @@ PKG_NAME = vastdata
 GOOS ?= $(shell go env GOOS)
 GOARCH ?= $(shell go env GOARCH)
 
+# Parent VastData/go.work replaces go-vast-client with a local checkout whose API
+# may not match go.mod (e.g. AfterRequestFn / SearchableQueryParams). Default to
+# module mode for reproducible builds; override with GOWORK=auto if needed.
+export GOWORK ?= off
+
 EXT :=
 ifeq ($(GOOS),windows)
 EXT := .exe
