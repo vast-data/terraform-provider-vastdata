@@ -66,7 +66,8 @@ func (m *Dns) API(rest *VMSRest) VastResourceAPIWithContext {
 
 // CreateResource handles both DNS creation paths:
 //   - allocate=true  → POST /dns/allocate/ (VIP auto-assigned, async task)
-//   - allocate=false → POST /dns/ (standard creation, vip required)
+//   - allocate=false → POST /dns/ (standard creation, vip required), or adopts an existing
+//     DNS configuration found by the search params (name)
 func (m *Dns) CreateResource(ctx context.Context, rest *VMSRest) (DisplayableRecord, error) {
 	ts := m.tfstate
 
@@ -94,5 +95,10 @@ func (m *Dns) CreateResource(ctx context.Context, rest *VMSRest) (DisplayableRec
 	}
 	body := ts.GetCreateParams()
 	delete(body, "allocate")
+	// Allocation asks for a new VIP, which a DNS that exists does not have: only the standard
+	// creation, whose vip can be compared, adopts.
+	if record, adopted, err := tryAdoptExisting(ctx, m, rest, "dns", body); adopted || err != nil {
+		return record, err
+	}
 	return rest.Dns.CreateWithContext(ctx, body)
 }

@@ -99,6 +99,11 @@ func (m *VipPool) CreateResource(ctx context.Context, rest *VMSRest) (Displayabl
 
 	logging.Debug(ctx, "VipPool.CreateResource: standard mode")
 	delete(createParams, "ips_count")
+	// Allocation asks for new IPs, which a pool that exists does not have: only the standard
+	// creation, whose ip_ranges can be compared, adopts.
+	if record, adopted, err := tryAdoptExisting(ctx, m, rest, "vip_pool", createParams); adopted || err != nil {
+		return record, err
+	}
 	return rest.VipPools.CreateWithContext(ctx, createParams)
 }
 

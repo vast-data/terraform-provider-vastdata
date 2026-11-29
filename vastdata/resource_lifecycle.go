@@ -137,21 +137,12 @@ func (l *ResourceLifecycle) Create(ctx context.Context, manager ResourceManager)
 		createParams := state.GetCreateParams()
 		createParams = runTransformRequestBody(manager, createParams)
 
-		var (
-			lookupErr    error
-			customLookup bool
-		)
-		record, customLookup, lookupErr = l.runLookupForCreate(ctx, manager)
-		if !customLookup {
-			record, lookupErr = getRecordBySearchParams(ctx, api, state, nil, l.Name, "Create")
+		var adopted bool
+		record, adopted, err = tryAdoptExisting(ctx, manager, rest, l.Name, createParams)
+		if err != nil && !adopted {
+			return err
 		}
-
-		switch {
-		case lookupErr != nil && !isNotFoundErr(lookupErr):
-			// Something unexpected happened, we must not continue.
-			return l.stageErr("read before create", lookupErr)
-
-		case lookupErr != nil:
+		if !adopted {
 			// Nothing exists yet: create it.
 			created = true
 			createQuery := runTransformQueryParams(manager, nil, rest)
@@ -162,27 +153,6 @@ func (l *ResourceLifecycle) Create(ctx context.Context, manager ResourceManager)
 				defaultCreate = WithRetry(createRetryOn, "CreateResource", l.Name, defaultCreate)
 			}
 			record, err = defaultCreate(ctx, rest)
-
-		default:
-			// Found an existing resource: take management of it.
-			existing := asRecord(record)
-			existing = runTransformResponseRecord(manager, existing)
-			existing = runNormalizeRecordForCreateAdopt(manager, existing)
-			record = existing
-			// NOTE: the default implementation only works for resources with an 'id' field.
-			// Resources without one must implement CreateResource.
-			if diff := diffMap(createParams, existing); len(diff) > 0 {
-				idField := pathIDField(state.StateHints())
-				id, exists := existing[idField]
-				if !exists {
-					id, exists = existing["id"]
-				}
-				if !exists {
-					return l.stageErr("adopt", fmt.Errorf("record does not have %q field; implement CreateResource for this resource", idField))
-				}
-				// Send only the difference between the existing record and what we want.
-				record, err = updateWithOptionalQuery(ctx, api, id, runTransformQueryParams(manager, nil, rest), diff)
-			}
 		}
 	}
 	if err != nil {
@@ -233,6 +203,52 @@ func (l *ResourceLifecycle) Create(ctx context.Context, manager ResourceManager)
 	desired.CopyNonEmptyFieldsTo(state)
 	state.ClearWriteOnlyFields()
 	return nil
+}
+
+// tryAdoptExisting is the step of Create that runs before anything is created: it looks up the
+// resource manager's state describes (LookupForCreate, or getRecordBySearchParams) and takes
+// management of it, PATCHing only the fields of createParams that differ from it. A
+// CreateResource calls it first to adopt existing resources the way resources without one do.
+//
+// Not adopted, no error: nothing exists yet, the caller creates it. Not adopted, an error:
+// the lookup failed or the record has no id; the error names its stage. Adopted, an error:
+// the PATCH of the adopted resource failed.
+// NOTE: it only works for resources with an 'id' field (or StateHints.PathIDField).
+func tryAdoptExisting(ctx context.Context, manager ResourceManager, rest *VMSRest, name string, createParams params) (record DisplayableRecord, adopted bool, err error) {
+	var (
+		api   = manager.API(rest)
+		state = manager.TfState()
+	)
+	record, customLookup, err := lookupForCreate(ctx, manager, rest)
+	if !customLookup {
+		record, err = getRecordBySearchParams(ctx, api, state, nil, name, "Create")
+	}
+	switch {
+	case err != nil && !isNotFoundErr(err):
+		// Something unexpected happened, we must not continue.
+		return nil, false, fmt.Errorf("read before create[%s]: %w", name, err)
+	case err != nil:
+		return nil, false, nil
+	}
+
+	existing := asRecord(record)
+	existing = runTransformResponseRecord(manager, existing)
+	existing = runNormalizeRecordForCreateAdopt(manager, existing)
+	diff := diffMap(createParams, existing)
+	if len(diff) == 0 {
+		return existing, true, nil
+	}
+	idField := pathIDField(state.StateHints())
+	id, exists := existing[idField]
+	if !exists {
+		id, exists = existing["id"]
+	}
+	if !exists {
+		return nil, false, fmt.Errorf("adopt[%s]: record does not have %q field; implement CreateResource for this resource", name, idField)
+	}
+	// Send only the difference between the existing record and what we want.
+	record, err = updateWithOptionalQuery(ctx, api, id, runTransformQueryParams(manager, nil, rest), diff)
+	return record, true, err
 }
 
 func (l *ResourceLifecycle) rollbackCreate(ctx context.Context, manager ResourceManager) {
@@ -466,11 +482,15 @@ func (l *ResourceLifecycle) runCreateResource(ctx context.Context, m ResourceMan
 // runLookupForCreate runs the manager's LookupForCreate, which finds an existing resource
 // to adopt before creating.
 func (l *ResourceLifecycle) runLookupForCreate(ctx context.Context, m ResourceManager) (DisplayableRecord, bool, error) {
+	return lookupForCreate(ctx, m, l.Rest)
+}
+
+func lookupForCreate(ctx context.Context, m ResourceManager, rest *VMSRest) (DisplayableRecord, bool, error) {
 	imp, ok := m.(LookupForCreate)
 	if !ok {
 		return nil, false, nil
 	}
-	record, err := imp.LookupForCreate(ctx, l.Rest)
+	record, err := imp.LookupForCreate(ctx, rest)
 	return record, true, err
 }
 

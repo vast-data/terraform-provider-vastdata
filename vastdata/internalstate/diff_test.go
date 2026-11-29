@@ -3,6 +3,8 @@
 package internalstate
 
 import (
+	"encoding/json"
+	"math"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-framework/attr"
@@ -195,6 +197,47 @@ func TestDiffMap_Basic(t *testing.T) {
 	diff := DiffMap(map1, map2)
 	require.Contains(t, diff, "c")
 	require.Equal(t, 1, diff["c"])
+}
+
+func TestEqual_NumbersByValue(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		a, b any
+		want bool
+	}{
+		{"int64 and decoded float64", int64(24), float64(24), true},
+		{"int64 and json.Number", int64(24), json.Number("24"), true},
+		{"int and uint8", 7, uint8(7), true},
+		{"different values", int64(24), float64(16), false},
+		{"fraction is not an integer", int64(24), 24.5, false},
+		{"beyond float64 precision", int64(1<<53 + 1), json.Number("9007199254740992"), false},
+		{"number and its string", int64(24), "24", false},
+		{"NaN is no number", math.NaN(), math.NaN(), false},
+		{"nested in lists", []any{int64(1), int64(2)}, []any{float64(1), float64(2)}, true},
+		{"nested in maps", map[string]any{"vlan": int64(0)}, map[string]any{"vlan": float64(0)}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ok, diff := Equal(tc.a, tc.b)
+			require.Equal(t, tc.want, ok, diff)
+		})
+	}
+}
+
+func TestDiffMap_NumbersOfAnotherTypeAreNotADifference(t *testing.T) {
+	state := map[string]any{
+		"name":        "gateway-1",
+		"subnet_cidr": int64(24),
+		"vlan":        int64(5),
+		"ip_ranges":   []any{[]any{"18.18.0.1", "18.18.0.1"}},
+	}
+	record := map[string]any{
+		"name":        "gateway-1",
+		"subnet_cidr": float64(24),
+		"vlan":        float64(0),
+		"ip_ranges":   []any{[]any{"18.18.0.1", "18.18.0.1"}},
+	}
+
+	require.Equal(t, map[string]any{"vlan": int64(5)}, DiffMap(state, record))
 }
 
 func TestDiffMap_Empty(t *testing.T) {
