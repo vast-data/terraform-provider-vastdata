@@ -175,6 +175,26 @@ func TestIPSetsEquivalent_ZoneIgnored(t *testing.T) {
 	require.True(t, IPSetsEquivalent([]string{"fe80::1%eth0"}, []string{"fe80::1"}))
 }
 
+func TestIPSetsEquivalent_Wildcard(t *testing.T) {
+	// IPv4 full-range vs "*"
+	require.True(t, IPSetsEquivalent([]string{"0.0.0.0/0"}, []string{"*"}))
+	require.True(t, IPSetsEquivalent([]string{"*"}, []string{"0.0.0.0/0"}))
+	require.True(t, IPSetsEquivalent([]string{"0.0.0.0/1", "128.0.0.0/1"}, []string{"*"}))
+	// IPv6 full-range vs "*"
+	require.True(t, IPSetsEquivalent([]string{"::/0"}, []string{"*"}))
+	require.True(t, IPSetsEquivalent([]string{"*"}, []string{"::/0"}))
+	require.True(t, IPSetsEquivalent([]string{"::/1", "8000::/1"}, []string{"*"}))
+	// Both families vs "*" and "*" vs "*"
+	require.True(t, IPSetsEquivalent([]string{"0.0.0.0/0", "::/0"}, []string{"*"}))
+	require.True(t, IPSetsEquivalent([]string{"*"}, []string{"*"}))
+	// Non-equivalent cases still detect drift
+	require.False(t, IPSetsEquivalent([]string{"10.0.0.0/8"}, []string{"*"}))
+	require.False(t, IPSetsEquivalent([]string{"2001:db8::/64"}, []string{"*"}))
+	require.False(t, IPSetsEquivalent([]string{"0.0.0.0/0"}, []string{"::/0"}))
+	require.False(t, IPSetsEquivalent([]string{"0.0.0.0/0", "2001:db8::/64"}, []string{"*"}))
+	require.False(t, IPSetsEquivalent([]string{"::/0", "10.0.0.0/8"}, []string{"*"}))
+}
+
 // ---------------------------------------------------------------------------
 // IPSetsEquivalentAttrs — attr.Value wrapper
 // ---------------------------------------------------------------------------

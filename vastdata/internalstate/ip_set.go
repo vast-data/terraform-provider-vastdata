@@ -15,6 +15,11 @@ import (
 // ipRange is an inclusive [start, end] address range within one IP family.
 type ipRange struct{ start, end netip.Addr }
 
+var (
+	ipv4All = ipRange{netip.IPv4Unspecified(), lastAddr(netip.PrefixFrom(netip.IPv4Unspecified(), 0))}
+	ipv6All = ipRange{netip.IPv6Unspecified(), lastAddr(netip.PrefixFrom(netip.IPv6Unspecified(), 0))}
+)
+
 // mergeIPRanges parses a list of IP addresses and CIDR notations and returns
 // the sorted, minimal list of disjoint, non-adjacent ranges they cover, so two
 // lists cover the same addresses iff their merged ranges are equal.
@@ -25,6 +30,11 @@ func mergeIPRanges(entries []string) ([]ipRange, error) {
 	for _, entry := range entries {
 		entry = strings.TrimSpace(entry)
 		if entry == "" {
+			continue
+		}
+		if entry == "*" {
+			// VMS collapses full-family CIDRs (0.0.0.0/0, ::/0) to "*" (TERF-233).
+			ranges = append(ranges, ipv4All, ipv6All)
 			continue
 		}
 		var prefix netip.Prefix
@@ -78,6 +88,19 @@ func lastAddr(p netip.Prefix) netip.Addr {
 	return a
 }
 
+func hasWildcard(entries []string) bool {
+	for _, entry := range entries {
+		if strings.TrimSpace(entry) == "*" {
+			return true
+		}
+	}
+	return false
+}
+
+func isSingleFullFamily(ranges []ipRange) bool {
+	return len(ranges) == 1 && (ranges[0] == ipv4All || ranges[0] == ipv6All)
+}
+
 // IPSetsEquivalent returns true when two lists of IPs / CIDRs cover exactly
 // the same set of individual host addresses.
 // Parsing errors on either side are treated as non-equivalent so the caller
@@ -91,7 +114,10 @@ func IPSetsEquivalent(a, b []string) bool {
 	if err != nil {
 		return false
 	}
-	return slices.Equal(rangesA, rangesB)
+	if slices.Equal(rangesA, rangesB) {
+		return true
+	}
+	return (hasWildcard(a) && isSingleFullFamily(rangesB)) || (hasWildcard(b) && isSingleFullFamily(rangesA))
 }
 
 // attrValueToStringSlice extracts a []string from a Terraform list or set of
