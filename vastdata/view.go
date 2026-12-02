@@ -256,6 +256,14 @@ func (m *View) AfterUpdateResource(ctx context.Context, plan AfterUpdateResource
 
 // isS3View returns true when the view record includes "S3" in its protocols list.
 func isS3View(record Record) bool {
+	return recordHasProtocol(record, "S3")
+}
+
+// recordHasProtocol reports whether record["protocols"] contains protocol.
+func recordHasProtocol(record Record, protocol string) bool {
+	if record == nil {
+		return false
+	}
 	raw, ok := record["protocols"]
 	if !ok || raw == nil {
 		return false
@@ -263,18 +271,47 @@ func isS3View(record Record) bool {
 	switch list := raw.(type) {
 	case []any:
 		for _, p := range list {
-			if s, ok := p.(string); ok && s == "S3" {
+			if s, ok := p.(string); ok && s == protocol {
 				return true
 			}
 		}
 	case []string:
 		for _, s := range list {
-			if s == "S3" {
+			if s == protocol {
 				return true
 			}
 		}
 	}
 	return false
+}
+
+// tfStateHasProtocol reports whether state protocols contain protocol.
+func tfStateHasProtocol(ts is.ResourceState, protocol string) bool {
+	if ts == nil || !ts.HasAttribute("protocols") || !ts.IsKnownAndNotNull("protocols") {
+		return false
+	}
+	for _, p := range ts.ToSlice("protocols") {
+		if fmt.Sprint(p) == protocol {
+			return true
+		}
+	}
+	return false
+}
+
+// recordAttrString returns a non-empty string attribute from a list/show record.
+func recordAttrString(rec Record, key string) string {
+	if rec == nil {
+		return ""
+	}
+	v, ok := rec[key]
+	if !ok || v == nil {
+		return ""
+	}
+	s := strings.TrimSpace(fmt.Sprint(v))
+	if s == "" || s == "<nil>" {
+		return ""
+	}
+	return s
 }
 
 // hasCorsConfigured reports whether s3cors_configuration is present and non-null in tfstate.
@@ -354,7 +391,15 @@ func (m *View) corsBody() (params, bool) {
 
 func (m *View) PrepareDeleteResource(ctx context.Context, rest *VMSRest) error {
 	tfstate := m.tfstate
-	var err error
+
+	// TERF-299: DATABASE views (Kafka brokers with S3+DATABASE+KAFKA, etc.) auto-create
+	// schemas such as kafka_topics. VMS rejects view DELETE while any schema/table
+	// remains, and query param force does not skip that check. Orion tests drop
+	// tables then schemas before deleting the view — do the same here.
+	if err := m.dropLeftoverDatabaseSchemas(ctx, rest); err != nil {
+		return err
+	}
+
 	if tfstate.IsKnownAndNotNull("delete_dir") && tfstate.Bool("delete_dir") {
 		// If delete_dir is true, we delete the directory.
 		path := tfstate.String("path")
@@ -362,12 +407,98 @@ func (m *View) PrepareDeleteResource(ctx context.Context, rest *VMSRest) error {
 		if tfstate.IsKnownAndNotNull("tenant_id") {
 			tenantId = tfstate.Int64("tenant_id")
 		}
-		if _, err = rest.Folders.FolderDeleteFolderWithContext_DELETE(ctx, params{"path": path, "tenant_id": tenantId}); err != nil {
+		if _, err := rest.Folders.FolderDeleteFolderWithContext_DELETE(ctx, params{"path": path, "tenant_id": tenantId}); err != nil {
 			if apiErr, ok := asApiError(err); ok && strings.Contains(apiErr.Body, "no such directory") {
 				return nil
 			}
+			return err
 		}
 	}
-	return err
+	return nil
+}
 
+// dropLeftoverDatabaseSchemas deletes all tables then schemas under the view's
+// bucket so VMS will allow view DELETE. No-op when protocols do not include
+// DATABASE or bucket is unset. Mirrors drop_leftover_schemas_best_effort /
+// delete_kafka_view_via_rest in Orion pysrc tests.
+func (m *View) dropLeftoverDatabaseSchemas(ctx context.Context, rest *VMSRest) error {
+	ts := m.tfstate
+	if ts == nil || !tfStateHasProtocol(ts, "DATABASE") {
+		return nil
+	}
+	if !ts.HasAttribute("bucket") || !ts.IsKnownAndNotNull("bucket") {
+		return nil
+	}
+	databaseName := strings.TrimSpace(ts.String("bucket"))
+	if databaseName == "" {
+		return nil
+	}
+
+	query := params{"database_name": databaseName}
+	var tenantID int64
+	if ts.HasAttribute("tenant_id") && ts.IsKnownAndNotNull("tenant_id") {
+		tenantID = ts.Int64("tenant_id")
+		query["tenant_id"] = tenantID
+	}
+
+	schemas, err := rest.Schemas.ListWithContext(ctx, query)
+	if err != nil {
+		if expectStatusCodes(err, http.StatusNotFound) || isNotFoundErr(err) {
+			return nil
+		}
+		return fmt.Errorf("list schemas for database %q before view delete: %w", databaseName, err)
+	}
+
+	for _, schema := range schemas {
+		schemaName := recordAttrString(schema, "name")
+		if schemaName == "" {
+			continue
+		}
+		tableQuery := params{
+			"database_name": databaseName,
+			"schema_name":   schemaName,
+		}
+		if tenantID != 0 {
+			tableQuery["tenant_id"] = tenantID
+		}
+		tables, err := rest.Tables.ListWithContext(ctx, tableQuery)
+		if err != nil && !expectStatusCodes(err, http.StatusNotFound) && !isNotFoundErr(err) {
+			return fmt.Errorf("list tables in schema %q (database %q) before view delete: %w", schemaName, databaseName, err)
+		}
+		for _, table := range tables {
+			tableName := recordAttrString(table, "name")
+			if tableName == "" {
+				continue
+			}
+			body := params{
+				"database_name": databaseName,
+				"schema_name":   schemaName,
+				"name":          tableName,
+			}
+			if tenantID != 0 {
+				body["tenant_id"] = tenantID
+			}
+			if err := rest.Tables.TableDeleteWithContext_DELETE(ctx, body); err != nil {
+				if expectStatusCodes(err, http.StatusNotFound) || isNotFoundErr(err) {
+					continue
+				}
+				return fmt.Errorf("delete table %q in schema %q (database %q) before view delete: %w", tableName, schemaName, databaseName, err)
+			}
+		}
+
+		body := params{
+			"database_name": databaseName,
+			"name":          schemaName,
+		}
+		if tenantID != 0 {
+			body["tenant_id"] = tenantID
+		}
+		if err := rest.Schemas.SchemaDeleteWithContext_DELETE(ctx, body); err != nil {
+			if expectStatusCodes(err, http.StatusNotFound) || isNotFoundErr(err) {
+				continue
+			}
+			return fmt.Errorf("delete schema %q (database %q) before view delete: %w", schemaName, databaseName, err)
+		}
+	}
+	return nil
 }
