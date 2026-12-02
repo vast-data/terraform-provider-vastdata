@@ -991,7 +991,7 @@ func allPrimitiveScalars(vals []any) bool {
 //  1. Keep the secret as WriteOnly (+ Sensitive).
 //  2. Add a computed "<field>_md5" attribute (see ContentMD5SchemaAttribute).
 //  3. List the field in WriteOnlyMD5Fields — ResourceLifecycle.PrepareDesiredState
-//     seeds <field>_md5 via ApplyWriteOnlyMD5FromHints (TF ModifyPlan and Crossplane).
+//     seeds <field>_md5 via ApplyWriteOnlyMD5FromHints (TF ModifyPlan and other runtimes).
 //  4. For non-ContentMD5 fingerprints (e.g. DER cert md5), implement PrepareDesiredState.
 //  5. On read/transform, call SetRecordContentMD5 when the API still returns the
 //     secret (or clear the md5 when it does not) so state stays in sync.
@@ -1036,7 +1036,7 @@ func ContentMD5SchemaAttribute(sourceField string, requiresReplace bool) rschema
 }
 
 // SetStateContentMD5 sets md5Field on st from ContentMD5Hex(sourceField).
-// Empty/null source clears md5Field (TERF-320). Shared by TF and Crossplane.
+// Empty/null source clears md5Field (TERF-320). Runtime-agnostic.
 func SetStateContentMD5(st is.ResourceState, sourceField, md5Field string) {
 	if st == nil || !st.HasAttribute(md5Field) {
 		return

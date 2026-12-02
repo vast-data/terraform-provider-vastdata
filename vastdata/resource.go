@@ -68,7 +68,7 @@ func (r *Resource) ManagerWithSchemaOnly(ctx context.Context) (ResourceManager, 
 
 // newManagerWithSchemaOnly builds a manager whose state carries the generated resource
 // schema and a zeroed (all-null) attribute map matching it. It does not depend on any
-// Terraform request/response types, so Terraform and Crossplane share it.
+// Terraform request/response types, so Terraform and any other runtime share it.
 func newManagerWithSchemaOnly(ctx context.Context, newManager ResourceFactoryFn) (ResourceManager, error) {
 	// Get schema for the resource to create a proper manager
 	emptyManager := newManager(nil, nil)

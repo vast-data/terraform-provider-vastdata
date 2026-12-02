@@ -103,7 +103,7 @@ func TestNilContextFallsBackToGlobal(t *testing.T) {
 }
 
 // Every resource log must go through this package, otherwise a host that installs its own
-// Logger (Crossplane) silently loses it: tflog drops everything outside a Terraform plugin.
+// Logger silently loses it: tflog drops everything outside a Terraform plugin.
 func TestNoDirectTflogOutsideThisPackage(t *testing.T) {
 	root := ".."
 	fset := token.NewFileSet()

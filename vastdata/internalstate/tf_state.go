@@ -1350,19 +1350,19 @@ func listsHaveSameContentIgnoringOrder(a, b attr.Value) bool {
 }
 
 // ============================================================================
-// Resource state abstraction (shared by Terraform and Crossplane)
+// Resource state abstraction (shared by Terraform and other runtimes)
 // ============================================================================
 //
 // Resource managers (User, VipPool, License, ...) only ever talk to ResourceState.
 // The attribute bag logic (typed getters/setters, FillFromRecord, request params
 // builders, diffing) is identical for every runtime; what differs per runtime is:
 //
-//   - how the bag is seeded (Terraform plan/state vs Crossplane CR spec),
-//   - which values may be unknown (Terraform plans have unknowns, CRs do not),
-//   - where the result is persisted (tfsdk.State vs CR status) - see StateSink.
+//   - how the bag is seeded (Terraform plan/state vs the runtime's own desired spec),
+//   - which values may be unknown (Terraform plans have unknowns, other runtimes may not),
+//   - where the result is persisted (tfsdk.State vs the runtime's store) - see StateSink.
 //
 // Terraform uses *TFState directly. Other runtimes embed *TFState and override
-// only what differs (see crossplane-provider-vastdata/internal/state).
+// only what differs.
 
 // ResourceState is the state abstraction managers depend on.
 type ResourceState interface {
@@ -1518,7 +1518,7 @@ func assertStateEnabled(s ResourceState) {
 // --- State sinks ---
 
 // StateSink persists a ResourceState into the runtime's backing store.
-// Terraform: a *tfsdk.State. Crossplane: the managed resource status.
+// Terraform: a *tfsdk.State. Other runtimes: wherever they keep observed state.
 type StateSink interface {
 	WriteState(ctx context.Context, s ResourceState) error
 }
@@ -1562,7 +1562,7 @@ type StateFactory func(raw map[string]attr.Value, schema any, hints *TFStateHint
 var stateFactory StateFactory
 
 // SetStateFactory overrides how NewResourceState builds states. It is meant to be
-// called once at process start-up (e.g. by the Crossplane provider's main) before
+// called once at process start-up (e.g. by another runtime's main) before
 // any manager is created; passing nil restores the default Terraform behaviour.
 // It is process-wide and not safe to call concurrently with NewResourceState.
 func SetStateFactory(f StateFactory) {
