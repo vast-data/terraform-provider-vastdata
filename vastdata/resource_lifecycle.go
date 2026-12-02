@@ -30,7 +30,7 @@ import (
 // caller can persist it through an is.StateSink.
 //
 // One lifecycle serves one resource kind for the whole session of its runtime: Terraform
-// builds it when the resource is configured, Crossplane when it connects. It drives Read
+// builds it when the resource is configured, other runtimes when they connect. It drives Read
 // and whichever of Create, Update and Delete follow. The ResourceCallbacks it embeds are
 // therefore shared by every operation it runs (see components.go, "Resource callbacks").
 type ResourceLifecycle struct {
@@ -754,7 +754,7 @@ func (l *ResourceLifecycle) UpgradeResourceSchema(
 
 // PrepareDesiredState seeds WriteOnlyMD5Fields companions on m, then runs the
 // manager's PrepareDesiredState hook when present. Safe for Terraform ModifyPlan
-// and Crossplane Observe/Update (framework-agnostic).
+// and any other runtime computing a desired state (framework-agnostic).
 func (l *ResourceLifecycle) PrepareDesiredState(ctx context.Context, m ResourceManager) error {
 	return runPrepareDesiredState(ctx, m)
 }

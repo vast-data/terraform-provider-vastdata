@@ -3359,13 +3359,13 @@ func resourceStateTestSchema() rschema.Schema {
 	}}
 }
 
-// crossplaneLikeState mimics a non-Terraform implementation: it embeds *TFState and
+// externalRuntimeState mimics a non-Terraform implementation: it embeds *TFState and
 // overrides only what differs (unknown semantics and Copy).
-type crossplaneLikeState struct{ *TFState }
+type externalRuntimeState struct{ *TFState }
 
-func (c *crossplaneLikeState) IsUnknown(string) bool { return false }
-func (c *crossplaneLikeState) Copy() ResourceState {
-	return &crossplaneLikeState{TFState: c.TFState.CopyTFState()}
+func (c *externalRuntimeState) IsUnknown(string) bool { return false }
+func (c *externalRuntimeState) Copy() ResourceState {
+	return &externalRuntimeState{TFState: c.TFState.CopyTFState()}
 }
 
 func TestResourceState_TFStateImplementsInterface(t *testing.T) {
@@ -3389,12 +3389,12 @@ func TestResourceState_SetStateFactory_OverridesImplementation(t *testing.T) {
 		if err != nil {
 			return nil, err
 		}
-		return &crossplaneLikeState{TFState: base}, nil
+		return &externalRuntimeState{TFState: base}, nil
 	})
 	t.Cleanup(func() { SetStateFactory(nil) })
 
 	s := NewResourceState(zeroRaw(resourceStateTestSchema()), resourceStateTestSchema(), nil)
-	cp, ok := s.(*crossplaneLikeState)
+	cp, ok := s.(*externalRuntimeState)
 	require.True(t, ok, "factory override must be used, got %T", s)
 
 	// Unknown-values are never reported by the override...
@@ -3404,7 +3404,7 @@ func TestResourceState_SetStateFactory_OverridesImplementation(t *testing.T) {
 	assert.True(t, cp.TFState.IsUnknown("name"))
 
 	// Copy keeps the implementation type.
-	_, ok = s.Copy().(*crossplaneLikeState)
+	_, ok = s.Copy().(*externalRuntimeState)
 	assert.True(t, ok, "Copy must preserve the wrapper type")
 
 	// Restoring the factory restores Terraform behaviour.
@@ -3419,7 +3419,7 @@ func TestResourceState_CopyToWorksAcrossImplementations(t *testing.T) {
 	tf.SetOrAdd("name", "from-tf")
 	tf.SetOrAdd("note", "n1")
 
-	var other ResourceState = &crossplaneLikeState{TFState: NewTFStateMust(zeroRaw(schema), schema, nil)}
+	var other ResourceState = &externalRuntimeState{TFState: NewTFStateMust(zeroRaw(schema), schema, nil)}
 	other.SetOrAdd("name", "old")
 
 	tf.CopyKnownFieldsTo(other)

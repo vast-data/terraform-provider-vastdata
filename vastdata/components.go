@@ -186,7 +186,7 @@ func GetDatasourceFactories() []func() datasource.DataSource {
 // prototypes: use NewResourceManagerByName to obtain a usable manager.
 //
 // This is the same component list Terraform registers via GetResourceFactories, so any
-// other runtime (e.g. Crossplane) automatically sees the same set of resources.
+// other runtime automatically sees the same set of resources.
 // The map is built once and then shared, so callers must not modify it.
 var ResourceManagerPrototypes = cached(resourceManagerPrototypes)
 
@@ -236,6 +236,62 @@ func NewResourceManagerFromState(name string, st is.ResourceState) (ResourceMana
 		return nil, fmt.Errorf("resource %q: state has no schema", name)
 	}
 	return prototype.NewResourceManager(maps.Clone(st.RawValues()), st.SchemaDefinition()), nil
+}
+
+// DataSourceManagerPrototypes returns every component that can be read as a data source,
+// keyed by its snake_case name (for example "vip_pool"). The returned managers are
+// prototypes: use NewDataSourceManagerByName to obtain a usable manager.
+//
+// This is the same component list Terraform registers via GetDatasourceFactories.
+// The map is built once and then shared, so callers must not modify it.
+var DataSourceManagerPrototypes = cached(dataSourceManagerPrototypes)
+
+func dataSourceManagerPrototypes() map[string]DataSourceManager {
+	out := make(map[string]DataSourceManager)
+	for _, f := range allTFComponents {
+		if manager, ok := f.(DataSourceManager); ok {
+			out[is.SnakeCaseName(f)] = manager
+		}
+	}
+	return out
+}
+
+// DataSourceNames returns the registry names of every data source the provider exposes,
+// sorted. It is exactly the set of data sources the Terraform provider exposes.
+var DataSourceNames = cached(dataSourceNames)
+
+func dataSourceNames() []string {
+	protos := DataSourceManagerPrototypes()
+	names := make([]string, 0, len(protos))
+	for name := range protos {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
+}
+
+// NewDataSourceManagerByName builds a manager for the named data source. Its state carries
+// the generated data source schema and a zeroed (all-null) attribute map, ready to be seeded
+// by the caller.
+func NewDataSourceManagerByName(ctx context.Context, name string) (DataSourceManager, error) {
+	prototype, ok := DataSourceManagerPrototypes()[name]
+	if !ok {
+		return nil, fmt.Errorf("unknown datasource %q", name)
+	}
+	return newDatasourceManagerWithSchemaOnly(ctx, prototype.NewDatasourceManager)
+}
+
+// NewDataSourceManagerFromState builds the named data source's manager holding a copy of
+// st's values. The schema comes from st, so none is generated.
+func NewDataSourceManagerFromState(name string, st is.ResourceState) (DataSourceManager, error) {
+	prototype, ok := DataSourceManagerPrototypes()[name]
+	if !ok {
+		return nil, fmt.Errorf("unknown datasource %q", name)
+	}
+	if is.IsNilState(st) || !st.IsEnabled() {
+		return nil, fmt.Errorf("datasource %q: state has no schema", name)
+	}
+	return prototype.NewDatasourceManager(maps.Clone(st.RawValues()), st.SchemaDefinition()), nil
 }
 
 type ResourceFactoryFn func(raw map[string]attr.Value, schema any) ResourceManager
@@ -293,8 +349,8 @@ type PrepareDeleteResource interface {
 }
 
 // PrepareDesiredState derives plan/desired fingerprints and computed companions
-// (e.g. certificate not_after) on a ResourceState. Framework-agnostic so both
-// Terraform ModifyPlan and Crossplane Observe/Update can share it.
+// (e.g. certificate not_after) on a ResourceState. Framework-agnostic so Terraform
+// ModifyPlan and any other runtime computing a desired state can share it.
 // Generic WriteOnlyMD5Fields seeding is done by ResourceLifecycle before this hook.
 type PrepareDesiredState interface {
 	PrepareDesiredState(ctx context.Context, desired is.ResourceState) error
@@ -354,10 +410,10 @@ type AfterDeleteResource interface {
 // Resource callbacks
 // -----------------
 //
-// A callback is an extra function attached to a manager instance from outside, e.g. by the
-// Crossplane provider. Each Prepare*/After* stage of Create, Read, Update and Delete first
-// runs the manager's own hook when it implements one. If that hook fails, its error is
-// returned and no callback runs. The callbacks then run in the order they were added, and
+// A callback is an extra function attached to a manager instance from outside, e.g. by an
+// integration that drives the lifecycle. Each Prepare*/After* stage of Create, Read, Update
+// and Delete first runs the manager's own hook when it implements one. If that hook fails,
+// its error is returned and no callback runs. The callbacks then run in the order they were added, and
 // the first error stops the rest.
 //
 // Callbacks are not hooks: a manager does not implement PrepareCreateResource just because
@@ -406,7 +462,7 @@ type AfterDeleteResourceCallbackExecutor interface {
 	ExecuteAfterDeleteResourceCallbacks(context.Context, *VMSRest) error
 }
 
-// UpgradeResourceSchemaCallbackExecutor lets external integrations (e.g. Crossplane)
+// UpgradeResourceSchemaCallbackExecutor lets external integrations
 // append schema-migration steps after the manager's own UpgradeResourceSchema hook.
 type UpgradeResourceSchemaCallbackExecutor interface {
 	AddUpgradeResourceSchemaCallback(func(ctx context.Context, fromVersion int64, ts *is.TFState) error)
@@ -450,6 +506,31 @@ type AfterReadDatasource interface {
 type DataSourceManager interface {
 	TFManager
 	NewDatasourceManager(raw map[string]attr.Value, schema any) DataSourceManager
+}
+
+// -----------------
+// Datasource callbacks
+// -----------------
+//
+// The data source counterpart of the resource callbacks: extra functions attached to a
+// DataSourceLifecycle from outside (e.g. by an integration that drives it). They run after the
+// manager's own PrepareReadDatasource / AfterReadDatasource hook, in the order they were
+// added, and the first error stops the rest.
+
+type PrepareReadDatasourceCallbackExecutor interface {
+	AddPrepareReadDatasourceCallback(func(context.Context, *VMSRest) error)
+	ExecutePrepareReadDatasourceCallbacks(context.Context, *VMSRest) error
+}
+
+type AfterReadDatasourceCallbackExecutor interface {
+	AddAfterReadDatasourceCallback(func(context.Context, *VMSRest) error)
+	ExecuteAfterReadDatasourceCallbacks(context.Context, *VMSRest) error
+}
+
+// DataSourceCallbackExecutor is every data source stage's callback executor.
+type DataSourceCallbackExecutor interface {
+	PrepareReadDatasourceCallbackExecutor
+	AfterReadDatasourceCallbackExecutor
 }
 
 // -----------------

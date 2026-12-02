@@ -4,7 +4,7 @@
 Targeted regressions for write-only / credential-state bugs (TERF-318/319/321).
 
 Unlike test_e2e_resources.py (apply/import/destroy smoke), these assert Terraform
-state contents and destroy behaviour that the Crossplane suite cannot see.
+state contents and destroy behaviour that runtime-agnostic test suites cannot see.
 """
 
 from __future__ import annotations

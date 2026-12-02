@@ -4,16 +4,15 @@ package provider
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	dschema "github.com/hashicorp/terraform-plugin-framework/datasource/schema"
-	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	is "github.com/vast-data/terraform-provider-vastdata/vastdata/internalstate"
-	"github.com/vast-data/terraform-provider-vastdata/vastdata/logging"
 	"github.com/vast-data/terraform-provider-vastdata/vastdata/schema_generation"
 )
 
@@ -21,6 +20,9 @@ type Datasource struct {
 	newManager   DatasourceFactoryFn
 	providerData *ProviderData
 	managerName  string
+	// lifecycle drives the read of this data source kind. It is built in Configure, like
+	// Resource.lifecycle, and lives for one RPC.
+	lifecycle *DataSourceLifecycle
 }
 
 func (d *Datasource) EmptyManager() DataSourceManager {
@@ -28,8 +30,15 @@ func (d *Datasource) EmptyManager() DataSourceManager {
 }
 
 func (d *Datasource) ManagerWithSchemaOnly(ctx context.Context) (DataSourceManager, error) {
+	return newDatasourceManagerWithSchemaOnly(ctx, d.newManager)
+}
+
+// newDatasourceManagerWithSchemaOnly builds a manager whose state carries the generated
+// data source schema and a zeroed (all-null) attribute map matching it. It does not depend
+// on any Terraform request/response types, so Terraform and any other runtime share it.
+func newDatasourceManagerWithSchemaOnly(ctx context.Context, newManager DatasourceFactoryFn) (DataSourceManager, error) {
 	// Get schema for the datasource to create a proper manager
-	emptyManager := d.newManager(nil, nil)
+	emptyManager := newManager(nil, nil)
 	hints := emptyManager.TfState().StateHints()
 	schema, err := schema_generation.GetDatasourceSchema(ctx, hints)
 	if err != nil {
@@ -46,7 +55,7 @@ func (d *Datasource) ManagerWithSchemaOnly(ctx context.Context) (DataSourceManag
 	default:
 		// Fallback to passing nil Raw if schema kind unexpected
 	}
-	return d.newManager(zeroRaw, *schema), nil
+	return newManager(zeroRaw, *schema), nil
 }
 
 func (d *Datasource) NewManager(config tfsdk.Config) DataSourceManager {
@@ -121,144 +130,54 @@ func (d *Datasource) configureImpl(ctx context.Context, req datasource.Configure
 	}
 
 	d.providerData = providerData
+	d.lifecycle = NewDataSourceLifecycle(providerData.Client, d.managerName)
 }
 
 func (d *Datasource) readImpl(ctx context.Context, req datasource.ReadRequest, resp *datasource.ReadResponse) {
-	var (
-		manager     = d.NewManager(req.Config)
-		rest        = d.providerData.Client
-		managerName = d.managerName
-		tfState     = manager.TfState()
-		record      DisplayableRecord
-		err         error
-	)
+	manager := d.NewManager(req.Config)
 
-	if imp, ok := manager.(PrepareReadDatasource); ok {
-		logging.Debug(ctx, fmt.Sprintf("PrepareReadDatasource[%s]: do.", managerName))
-		if err = imp.PrepareReadDatasource(ctx, rest); err != nil {
-			resp.Diagnostics.AddError(
-				fmt.Sprintf("PrepareReadDatasource[%q]", managerName),
-				err.Error(),
+	if err := d.lifecycle.Read(ctx, manager); err != nil {
+		var empty *EmptySearchParamsError
+		if errors.As(err, &empty) {
+			visualization := is.BuildDataSourceAttributesString(manager.TfState().SchemaDefinition().(dschema.Schema).Attributes, false, 2)
+			resp.Diagnostics.AddAttributeError(
+				path.Root(""),
+				fmt.Sprintf("empty %q datasource.", d.managerName),
+				fmt.Sprintf("Schema:\n%s\nAt least one field must be set: %+v", visualization, empty.Available),
 			)
 			return
 		}
-	}
-
-	logging.Debug(
-		ctx,
-		fmt.Sprintf("Read[%q] - state:\n%s\n", managerName, tfState.Pretty()),
-	)
-
-	if !d.checkNonEmptyFields(ctx, manager, &resp.Diagnostics) {
+		var stage *DataSourceStageError
+		if errors.As(err, &stage) {
+			resp.Diagnostics.AddError(d.stageSummary(stage.Stage), stage.Err.Error())
+			return
+		}
+		resp.Diagnostics.AddError(fmt.Sprintf("Read[%s]", d.managerName), err.Error())
 		return
 	}
 
-	if imp, ok := manager.(ReadDatasource); ok {
-		logging.Debug(ctx, fmt.Sprintf("ReadDatasource[%s]: do.", managerName))
-		record, err = imp.ReadDatasource(ctx, rest)
-	} else {
-		// Delegate to the default read implementation
-		logging.Debug(ctx, fmt.Sprintf("Read[%s]: use default implementation.", managerName))
-		record, err = d.getRecordBySearchParams(ctx, manager, "Read")
-	}
-
-	if err != nil {
+	if err := is.NewTFSdkSink(&resp.State).WriteState(ctx, manager.TfState()); err != nil {
 		resp.Diagnostics.AddError(
-			fmt.Sprintf("Read[%s]: error reading datasource.", managerName),
-			err.Error(),
-		)
-		return
-	}
-
-	if record != nil {
-		record = runTransformResponseRecord(manager, record.(Record))
-
-		// Automatically populate _id fields from nested objects
-		// e.g., extract local_provider_id from local_provider.id
-		PopulateIDFieldsFromNestedObjects(ctx, tfState, record.(Record))
-
-		if err = mergeSubResources(ctx, manager, rest, record, managerName); err != nil {
-			resp.Diagnostics.AddError(fmt.Sprintf("GetSubResources[%q]", managerName), err.Error())
-			return
-		}
-
-		if err = tfState.FillFromRecord(record.(Record)); err != nil {
-			resp.Diagnostics.AddError(
-				fmt.Sprintf("Read[%s]: error filling datasource.", managerName),
-				err.Error(),
-			)
-			return
-		}
-	} else {
-		logging.Debug(ctx, fmt.Sprintf("Read[%s]: no record returned, skipping state update.", managerName))
-	}
-
-	if imp, ok := manager.(AfterReadDatasource); ok {
-		logging.Debug(ctx, fmt.Sprintf("AfterReadDatasource[%s]: do.", managerName))
-		if err = imp.AfterReadDatasource(ctx, rest); err != nil {
-			resp.Diagnostics.AddError(
-				fmt.Sprintf("AfterReadDatasource[%q]", managerName),
-				err.Error(),
-			)
-			return
-		}
-	}
-
-	if err = is.NewTFSdkSink(&resp.State).WriteState(ctx, tfState); err != nil {
-		resp.Diagnostics.AddError(
-			fmt.Sprintf("Read[%s]: error setting state.", managerName),
+			fmt.Sprintf("Read[%s]: error setting state.", d.managerName),
 			err.Error(),
 		)
 		return
 	}
 }
 
-// ---------------------------------------
-//      HELPER FUNCTIONS
-// ---------------------------------------
-
-func (d *Datasource) getRecordBySearchParams(ctx context.Context, manager DataSourceManager, op string) (DisplayableRecord, error) {
-	var (
-		rest        = d.providerData.Client
-		managerName = d.managerName
-		tfState     = manager.TfState()
-		api         = manager.API(rest)
-	)
-	return getRecordBySearchParams(ctx, api, tfState, nil, managerName, op)
-
-}
-
-func (d *Datasource) checkNonEmptyFields(ctx context.Context, manager DataSourceManager, dg *diag.Diagnostics) bool {
-	ok := true
-	tfState := manager.TfState()
-	if tfState.StateHints() != nil && tfState.StateHints().AllowEmptySearchParams {
-		return true
+// stageSummary is the diagnostic summary Terraform reports for a failed read stage.
+func (d *Datasource) stageSummary(stage string) string {
+	switch stage {
+	case DataSourceStagePrepareRead:
+		return fmt.Sprintf("PrepareReadDatasource[%q]", d.managerName)
+	case DataSourceStageRead:
+		return fmt.Sprintf("Read[%s]: error reading datasource.", d.managerName)
+	case DataSourceStageSubResources:
+		return fmt.Sprintf("GetSubResources[%q]", d.managerName)
+	case DataSourceStageFillState:
+		return fmt.Sprintf("Read[%s]: error filling datasource.", d.managerName)
+	case DataSourceStageAfterRead:
+		return fmt.Sprintf("AfterReadDatasource[%q]", d.managerName)
 	}
-	searchParams := getSearchParams(ctx, tfState, nil)
-	if len(searchParams) == 0 {
-		ok = false
-		availableParams := manager.TfState().GetFilteredValues(
-			is.FilterOr,
-			nil,
-			is.SearchEmpty,
-			is.SearchOptional,
-			is.SearchRequired,
-			is.SearchPrimitivesOnly,
-		)
-		keys := make([]string, 0, len(availableParams))
-		for k := range availableParams {
-			keys = append(keys, k)
-		}
-		visualization := is.BuildDataSourceAttributesString(tfState.SchemaDefinition().(dschema.Schema).Attributes, false, 2)
-
-		dg.AddAttributeError(
-			path.Root(""),
-			fmt.Sprintf("empty %q datasource.", d.managerName),
-			fmt.Sprintf(
-				"Schema:\n%s\nAt least one field must be set: %+v",
-				visualization, keys,
-			),
-		)
-	}
-	return ok
+	return fmt.Sprintf("Read[%s]", d.managerName)
 }

@@ -457,8 +457,8 @@ func TestNewResourceManagerByName(t *testing.T) {
 	}
 }
 
-// otherRuntimeState stands in for CrossPlaneState: it lives outside the internalstate
-// package, embeds *TFState and overrides only what differs.
+// otherRuntimeState stands in for a third-party runtime's state: it lives outside the
+// internalstate package, embeds *TFState and overrides only what differs.
 type otherRuntimeState struct{ *is.TFState }
 
 func (o *otherRuntimeState) IsUnknown(string) bool { return false }
