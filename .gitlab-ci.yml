@@ -3,28 +3,45 @@
 # GitLab CI Pipeline for VastData Terraform Provider
 # 
 # Pipeline stages:
-# - build: Comprehensive testing (vet, fmt, unit tests, benchmarks) + cross-platform builds
-# - test: Additional quality assurance testing with detailed coverage reporting  
+# - test: vet, fmt, unit tests, benchmarks, coverage, generated docs check
+# - build: Cross-platform provider builds
+# - regression: Downstream e2e/regression runs against the built provider
 # - release: Manual release to GitHub
 
 stages:
-  - build
+  - lint
   - test
+  - build
+  - regression
   - release
 
 # source: packaging/ci.Dockerfile
 image: 110450271409.dkr.ecr.eu-west-1.amazonaws.com/dev/terraform-plugin:CI-2025-09-19
 
 variables:
-  ORION_BRANCH: SKIPCI/vlad/terraform_check_drifts
-  INSTALL_IMAGE: "prev_version"
   # go.mod / go-vast-client require Go >= 1.25; CI image ships 1.24 with
   # GOTOOLCHAIN=local, which would refuse to run. Allow downloading the toolchain.
   GOTOOLCHAIN: "auto"
 
+prepare-vars:
+  stage: lint
+  script:
+    - |
+      echo "🧹 Running go fmt check..."
+      make fmt
+      git diff --exit-code -- '*.go' || {
+        echo "❌ Code formatting issues found - please run 'make fmt' and commit the changes"
+        exit 1
+      }
+    - echo "VAST_SUT_VERSION=$(cat ./version/VERSION)" >> downstream.env
+  artifacts:
+    reports:
+      dotenv: downstream.env
+  tags:
+    - aws-extra-small-general-runner
 
-build_terraform_provider: &build_terraform_provider
-  stage: build
+test_terraform_provider:
+  stage: test
   script: |
     set -x
     
@@ -32,12 +49,6 @@ build_terraform_provider: &build_terraform_provider
     echo "🔍 Running go vet..."
     make vet || {
       echo "❌ go vet failed - please fix the issues"
-      exit 1
-    }
-    
-    echo "🧹 Running go fmt check..."
-    make fmt || {
-      echo "❌ Code formatting issues found - please run 'make fmt'"
       exit 1
     }
     
@@ -99,6 +110,24 @@ build_terraform_provider: &build_terraform_provider
       echo "❌ Docs changed. Please run 'make generate-docs' and commit the changes."
       exit 1
     }
+  artifacts:
+    name: "terraform-tests-$CI_PIPELINE_ID"
+    paths:
+      - coverage/
+      - benchmarks/
+    expire_in: 10 days
+    when: always
+    reports:
+      coverage_report:
+        coverage_format: cobertura
+        path: coverage/coverage.xml
+  tags:
+    - vast-dev-builder
+
+build_terraform_provider: &build_terraform_provider
+  stage: build
+  script: |
+    set -x
     
     # generate artifacts for the provider
     mkdir -p artifacts
@@ -137,14 +166,8 @@ build_terraform_provider: &build_terraform_provider
     name: "terraform-bundles-$CI_PIPELINE_ID"
     paths:
       - artifacts/
-      - coverage/
-      - benchmarks/
     expire_in: 10 days
     when: always
-    reports:
-      coverage_report:
-        coverage_format: cobertura
-        path: coverage/coverage.xml
   tags:
     - vast-dev-builder
 
@@ -183,30 +206,39 @@ build_terraform_provider [stable]:
     name: "terraform-bundles-stable-$CI_PIPELINE_ID"
     paths:
       - artifacts/
-      - coverage/
-      - benchmarks/
     when: always
-    reports:
-      coverage_report:
-        coverage_format: cobertura
-        path: coverage/coverage.xml
   when: manual
 
-e2e_terraform_sanity:
-  stage: test
-  when: manual
+.orion_upstream:
+  needs: [prepare-vars, build_terraform_provider]
+  inherit:
+    default: false   # bridge job: don't inherit default image/services/before_script
+    # Don't inherit global variables (e.g. INSTALL_IMAGE: ""). Otherwise they'd be
+    # forwarded to the downstream orion pipeline and override orion's own pins.
+    variables: false
+  variables:
+    # Test this branch's collection (orion's terraform runner reads VAST_SUT_PIPELINE).
+    VAST_TERRAFORM_BRANCH: "${CI_COMMIT_REF_NAME}"
+    VAST_SUT_PIPELINE: "${CI_PIPELINE_ID}"
+    VAST_SUT_BUILD: "${CI_COMMIT_SHA}"
+    VAST_PROJECT_NAME: TERF
+    IMAGE: ""
   trigger:
     project: dev/orion
-    branch: $ORION_BRANCH
+    branch: QP/Q/vast-terraform/comet
     strategy: depend
+    forward:
+      pipeline_variables: true
   allow_failure: true
-  variables:
-    VAST_upgrade_to: $INSTALL_IMAGE
-    VAST_COMET__KWARG: terraform_plugin_version=${CI_PIPELINE_ID}
-    PARENT_REF: $CI_COMMIT_REF_NAME
-    NUM_SYSTEMS: 2
-    TRIGGER: "lb_terraform_sanity [from-upstream]"
 
+regression:
+  stage: regression
+  when: manual
+  extends: .orion_upstream
+  parallel:
+    matrix:
+      - INSTALL_IMAGE: ["5.5", "5.4"]
+        CI_JOBS: ["lb_terraform_qa"]
 
 release_terraform_plugin:
   rules:
