@@ -49,7 +49,7 @@ output "trace_functions" {
 
 ### Read-Only
 
-- `functions` (Attributes Set) (see [below for nested schema](#nestedatt--functions))
+- `functions` (Attributes List) (see [below for nested schema](#nestedatt--functions))
 - `root_trace` (Attributes) Extended TraceResult used as root_trace in the trace-tree response. Inherits from RootTrace so that linked_from and links_to are arrays of full Trace objects (not just IDs), giving the caller all necessary context about related traces in a single response. (see [below for nested schema](#nestedatt--root_trace))
 
 <a id="nestedatt--functions"></a>
@@ -57,6 +57,7 @@ output "trace_functions" {
 
 Read-Only:
 
+- `children` (String) JSON-encoded.
 - `value` (Attributes) (see [below for nested schema](#nestedatt--functions--value))
 
 <a id="nestedatt--functions--value"></a>
@@ -65,10 +66,11 @@ Read-Only:
 Read-Only:
 
 - `attached_trace_id` (String) Trace ID this span is attached to for filtering purposes
+- `attributes` (String) Mapping of addition attributes stored on the. JSON-encoded.
 - `end_time` (Number) End time of the Span since epoch in micro sec
 - `error` (Attributes) Error that occurred during the Trace/Span (see [below for nested schema](#nestedatt--functions--value--error))
 - `event` (Attributes) CloudEvent compatible event that triggered the Pipeline or Function (see [below for nested schema](#nestedatt--functions--value--event))
-- `links` (Set of String) OTEL Span links — the canonical OpenTelemetry `Span.links` field (see https://opentelemetry.io/docs/specs/otel/trace/api/#specifying-links). Carries trace IDs this span is causally linked to across trace boundaries. In our pipeline this is the INPUT signal: a batch span emits one OTEL Link per processed event (set by the runtime via `tracer.start_as_current_span(links=...)`), collected as-is by the telemetries-collector, and consumed by the traces-aggregator to deduce `trace_type=Batch` and to populate the `AggregatedTracesLinks` table (batch→event forward references). NOTE: this is distinct from any aggregated `links_to`/`linked_from` fields on Trace, which are derived from this OTEL signal at aggregation time.
+- `links` (List of String) OTEL Span links — the canonical OpenTelemetry `Span.links` field (see https://opentelemetry.io/docs/specs/otel/trace/api/#specifying-links). Carries trace IDs this span is causally linked to across trace boundaries. In our pipeline this is the INPUT signal: a batch span emits one OTEL Link per processed event (set by the runtime via `tracer.start_as_current_span(links=...)`), collected as-is by the telemetries-collector, and consumed by the traces-aggregator to deduce `trace_type=Batch` and to populate the `AggregatedTracesLinks` table (batch→event forward references). NOTE: this is distinct from any aggregated `links_to`/`linked_from` fields on Trace, which are derived from this OTEL signal at aggregation time.
 - `parent_span_id` (String) ID of the parent Span. Empty if this is the root Span
 - `resource` (Attributes) Resource producing the telemetry, as in OTEL specification (see [below for nested schema](#nestedatt--functions--value--resource))
 - `scope` (String)

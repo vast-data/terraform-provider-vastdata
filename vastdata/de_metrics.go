@@ -28,7 +28,9 @@ func (m *DeMetrics) NewDatasourceManager(raw map[string]attr.Value, schema any) 
 		raw,
 		schema,
 		&is.TFStateHints{
-			SchemaRef: DeMetricsSchemaRef,
+			SchemaRef:           DeMetricsSchemaRef,
+			PreserveOrderFields: []string{"results"},
+			JSONStringFields:    []string{"data"},
 			AdditionalSchemaAttributes: map[string]any{
 				deTenantNameAttr: deTenantNameDatasourceAttribute(),
 			},
