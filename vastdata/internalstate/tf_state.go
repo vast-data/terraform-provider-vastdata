@@ -634,6 +634,9 @@ func (s *TFState) fillFromRecordInternal(record Record, includeRequired bool, in
 				continue
 			}
 		}
+		if hints != nil && len(hints.JSONStringFields) > 0 {
+			rawVal = encodeJSONStringFields(key, rawVal, hints.JSONStringFields)
+		}
 		val, success, err := BuildAttrValueFromAny(typ, rawVal)
 		if !success {
 			// Soft error - parsing failed (e.g., empty string for int64)

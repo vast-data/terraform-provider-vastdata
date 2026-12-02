@@ -28,7 +28,9 @@ func (m *DeTraceTree) NewDatasourceManager(raw map[string]attr.Value, schema any
 		raw,
 		schema,
 		&is.TFStateHints{
-			SchemaRef: DeTraceTreeSchemaRef,
+			SchemaRef:           DeTraceTreeSchemaRef,
+			PreserveOrderFields: []string{"functions"},
+			JSONStringFields:    []string{"children", "attributes"},
 			AdditionalSchemaAttributes: map[string]any{
 				deTenantNameAttr: deTenantNameDatasourceAttribute(),
 			},

@@ -60,7 +60,7 @@ output "metrics_results" {
 ### Read-Only
 
 - `query` (Attributes) (see [below for nested schema](#nestedatt--query))
-- `results` (Attributes Set) Per-metric results array (see [below for nested schema](#nestedatt--results))
+- `results` (Attributes List) Per-metric results array (see [below for nested schema](#nestedatt--results))
 
 <a id="nestedatt--query"></a>
 ### Nested Schema for `query`
@@ -102,8 +102,8 @@ Read-Only:
 
 Read-Only:
 
-- `groups` (Attributes Set) Array of grouped metric data. Contains one or more groups depending on query grouping. (see [below for nested schema](#nestedatt--results--groups))
-- `groups_found` (Set of String) List of unique group values found (only present when group_by is used)
+- `groups` (Attributes List) Array of grouped metric data. Contains one or more groups depending on query grouping. (see [below for nested schema](#nestedatt--results--groups))
+- `groups_found` (List of String) List of unique group values found (only present when group_by is used)
 - `metric_description` (String) Human-readable description of the metric
 - `metric_name` (String) Name of the metric
 - `metric_type` (String) Type of metric (Counter, Gauge, etc.)
@@ -115,8 +115,9 @@ Read-Only:
 
 Read-Only:
 
+- `data` (String) Data rows in prop_list column order. JSON-encoded.
 - `group` (String) The value of the grouping dimension for this group (only present when group_by is used)
-- `prop_list` (Set of String) Column names for data array
+- `prop_list` (List of String) Column names for data array
 - `statistics` (Attributes) (see [below for nested schema](#nestedatt--results--groups--statistics))
 
 <a id="nestedatt--results--groups--statistics"></a>

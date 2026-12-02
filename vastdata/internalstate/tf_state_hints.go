@@ -127,6 +127,13 @@ type TFStateHints struct {
 	// PreserveOrderFields defines fields where the order matters (e.g., for lists instead of sets).
 	PreserveOrderFields []string
 
+	// JSONStringFields lists fields (matched by name at any nesting level) that
+	// are exposed as a String holding the JSON-encoded API value instead of a
+	// typed attribute. Use for payloads Terraform cannot type, such as recursive
+	// trees or untyped objects. Values are encoded with sorted keys when a record
+	// is filled into state, so API key order never causes drift.
+	JSONStringFields []string
+
 	// IPSetEquivalenceFields lists fields that contain lists/sets of IP addresses or CIDR
 	// ranges.  During read/refresh the API may return a semantically equivalent but
 	// differently-formatted value (e.g. individual IPs collapsed into a CIDR block).

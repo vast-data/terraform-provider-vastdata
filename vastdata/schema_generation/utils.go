@@ -129,6 +129,9 @@ func addSchemaEntries(
 		if schema == nil || isExcluded(name, hints) {
 			continue
 		}
+		if hints != nil && contains(hints.JSONStringFields, name) {
+			schema = jsonStringSchema(schema)
+		}
 		if isAmbiguousObject(schema) || IsEmptySchema(&openapi3.SchemaRef{Value: schema}) {
 			// Skip ambiguous/empty schemas (e.g. Data Engine TriggerGetResponse.config
 			// is intentionally schema-less: nullable with no type/properties).
@@ -262,6 +265,18 @@ func flagsFromHintsForResource(name string, hints *TFStateHints, required, optio
 		computed = false
 	}
 	return required, optional, computed, writeOnly, sensitive, ordered
+}
+
+func jsonStringSchema(schema *openapi3.Schema) *openapi3.Schema {
+	desc := strings.TrimSuffix(strings.TrimSpace(schema.Description), ".")
+	if desc != "" {
+		desc += ". "
+	}
+	desc += "JSON-encoded."
+	return &openapi3.Schema{
+		Type:        &openapi3.Types{openapi3.TypeString},
+		Description: desc,
+	}
 }
 
 func isExcluded(name string, hints *TFStateHints) bool {
