@@ -76,6 +76,12 @@ func TestSweep_WriteOnlyMD5Secrets(t *testing.T) {
 
 // A write-only value without a fingerprint of its own cannot be compared with anything the
 // state holds, so Terraform plans no change when only that value changes.
+// derivedFromWriteOnly lists write-only fields whose value PrepareDesiredState turns into
+// stored attributes, so rotating the field plans a change of those attributes.
+var derivedFromWriteOnly = map[string][]string{
+	"de_mtls_authentication_credential/kubeconfig_data": mtlsPEMs,
+}
+
 func TestSweep_WriteOnlyWithoutFingerprintIsInvisible(t *testing.T) {
 	ran := 0
 	for _, name := range sortedResourceNames() {
@@ -94,7 +100,12 @@ func TestSweep_WriteOnlyWithoutFingerprintIsInvisible(t *testing.T) {
 				rotated := copyConfig(base)
 				rotated[field] = f.value(field, 1)
 				res := f.mustPlan(prior, rotated)
-				assert.Equal(t, NoOp, res.Action, "changed=%v", res.Changed)
+				if derived, ok := derivedFromWriteOnly[name+"/"+field]; ok {
+					assert.Equal(t, Update, res.Action)
+					assert.ElementsMatch(t, derived, res.Changed)
+				} else {
+					assert.Equal(t, NoOp, res.Action, "changed=%v", res.Changed)
+				}
 				assert.True(t, res.IsNull(field), "the plan holds no write-only value")
 			})
 		}
