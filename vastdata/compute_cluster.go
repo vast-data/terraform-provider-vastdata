@@ -305,6 +305,11 @@ func (m *ComputeCluster) ResolveRecordAfterAsyncTask(ctx context.Context, rest *
 		return record, nil
 	}
 	clusterID := computeClusterIDFromAsyncRecord(record)
+	if _, embedded := record["async_task"]; clusterID == 0 && embedded {
+		// POST /computeclusters/ returns the cluster itself with an async_task
+		// {id, name, guid, state} that carries no compute_cluster_id.
+		clusterID = record.RecordID()
+	}
 	if clusterID == 0 && m.tfstate.IsKnownAndNotNull("id") {
 		clusterID = m.tfstate.Int64("id")
 	}
@@ -343,10 +348,8 @@ func normalizeComputeClusterCnodes(raw any) any {
 func computeClusterIDFromAsyncRecord(record Record) int64 {
 	info, ok := record["info"].(map[string]any)
 	if !ok {
-		if asyncTask, ok := record["async_task"].(map[string]any); ok {
-			info, ok = asyncTask["info"].(map[string]any)
-		}
-		if !ok {
+		asyncTask, _ := record["async_task"].(map[string]any)
+		if info, ok = asyncTask["info"].(map[string]any); !ok {
 			return 0
 		}
 	}
