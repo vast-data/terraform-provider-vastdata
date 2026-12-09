@@ -7,12 +7,16 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/hashicorp/terraform-plugin-framework/attr"
+	"github.com/hashicorp/terraform-plugin-framework/path"
+	"github.com/hashicorp/terraform-plugin-framework/resource"
 	rschema "github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	planmodifiers "github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/types"
 	is "github.com/vast-data/terraform-provider-vastdata/vastdata/internalstate"
 	"gopkg.in/yaml.v3"
 )
@@ -198,13 +202,7 @@ func (m *DeMtlsAuthenticationCredential) ValidateResourceConfig(context.Context)
 	}
 
 	hasKC := fieldSet(kubeconfigField)
-	anyPEM := false
-	for _, f := range pemFields {
-		if fieldSet(f) {
-			anyPEM = true
-			break
-		}
-	}
+	anyPEM := slices.ContainsFunc(pemFields, fieldSet)
 
 	// Nothing configured yet (terraform validate without vars, or resource count=0).
 	if !hasKC && !anyPEM {
@@ -229,6 +227,28 @@ func (m *DeMtlsAuthenticationCredential) ValidateResourceConfig(context.Context)
 	}
 	return nil
 }
+
+// PrepareDesiredState derives certificate_*_b64 from kubeconfig_data at plan time, so the
+// plan holds the certificates apply sends and a kubeconfig rotation alone is a change. Apply
+// derives them again (Prepare*Resource) and must produce the planned values.
+func (m *DeMtlsAuthenticationCredential) PrepareDesiredState(_ context.Context, desired is.ResourceState) error {
+	return prepareMtlsPEMs(desired, false)
+}
+
+// ModifyPlan keeps certificate_*_b64 unknown while kubeconfig_data is unknown: apply
+// derives them from a value the plan cannot see yet.
+func (m *DeMtlsAuthenticationCredential) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) error {
+	var kubeconfig types.String
+	if d := req.Config.GetAttribute(ctx, path.Root("kubeconfig_data"), &kubeconfig); d.HasError() || !kubeconfig.IsUnknown() {
+		return nil
+	}
+	for _, k := range mtlsPEMFields {
+		resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root(k), types.StringUnknown())...)
+	}
+	return nil
+}
+
+var mtlsPEMFields = []string{"certificate_authority_b64", "client_certificate_b64", "client_key_b64"}
 
 // PrepareCreateResource derives certificate_*_b64 from kubeconfig_data when set.
 func (m *DeMtlsAuthenticationCredential) PrepareCreateResource(context.Context, *VMSRest) error {

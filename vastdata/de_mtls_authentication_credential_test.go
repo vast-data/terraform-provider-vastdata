@@ -2,14 +2,21 @@
 package provider
 
 import (
+	"context"
 	"encoding/base64"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-framework/attr"
+	"github.com/hashicorp/terraform-plugin-framework/path"
+	"github.com/hashicorp/terraform-plugin-framework/resource"
 	rschema "github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/hashicorp/terraform-plugin-go/tftypes"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	is "github.com/vast-data/terraform-provider-vastdata/vastdata/internalstate"
 )
 
@@ -224,6 +231,56 @@ func TestDeMtlsTransformResponseRecord_DropsRedactedKey(t *testing.T) {
 	}
 	if out["tenant_name"] != "de-shared" {
 		t.Fatalf("tenant_name: got %v", out["tenant_name"])
+	}
+}
+
+// A kubeconfig known only after apply leaves the derived certificates unknown in the plan,
+// so the certificates apply derives are a planned change (TERF-336).
+func TestDeMtlsModifyPlan_UnknownKubeconfigLeavesCertificatesUnknown(t *testing.T) {
+	ctx := context.Background()
+	m, err := NewResourceManagerByName(ctx, "de_mtls_authentication_credential")
+	require.NoError(t, err)
+	sch := m.TfState().SchemaDefinition().(rschema.Schema)
+	objType := sch.Type().TerraformType(ctx).(tftypes.Object)
+	object := func(set map[string]tftypes.Value) tftypes.Value {
+		vals := map[string]tftypes.Value{}
+		for k, ty := range objType.AttributeTypes {
+			vals[k] = tftypes.NewValue(ty, nil)
+		}
+		for k, v := range set {
+			vals[k] = v
+		}
+		return tftypes.NewValue(objType, vals)
+	}
+	old := func(k string) tftypes.Value { return tftypes.NewValue(tftypes.String, "old-"+k) }
+	planned := map[string]tftypes.Value{}
+	for _, k := range mtlsPEMFields {
+		planned[k] = old(k)
+	}
+
+	run := func(kubeconfig tftypes.Value) resource.ModifyPlanResponse {
+		req := resource.ModifyPlanRequest{
+			Config: tfsdk.Config{Schema: sch, Raw: object(map[string]tftypes.Value{"kubeconfig_data": kubeconfig})},
+			Plan:   tfsdk.Plan{Schema: sch, Raw: object(planned)},
+		}
+		resp := resource.ModifyPlanResponse{Plan: req.Plan}
+		require.NoError(t, (&DeMtlsAuthenticationCredential{}).ModifyPlan(ctx, req, &resp))
+		require.False(t, resp.Diagnostics.HasError(), "%v", resp.Diagnostics)
+		return resp
+	}
+
+	resp := run(tftypes.NewValue(tftypes.String, tftypes.UnknownValue))
+	for _, k := range mtlsPEMFields {
+		var v types.String
+		require.False(t, resp.Plan.GetAttribute(ctx, path.Root(k), &v).HasError())
+		assert.True(t, v.IsUnknown(), "%s is known only after apply", k)
+	}
+
+	resp = run(tftypes.NewValue(tftypes.String, nil))
+	for _, k := range mtlsPEMFields {
+		var v types.String
+		require.False(t, resp.Plan.GetAttribute(ctx, path.Root(k), &v).HasError())
+		assert.Equal(t, "old-"+k, v.ValueString(), "without a kubeconfig the plan keeps %s", k)
 	}
 }
 

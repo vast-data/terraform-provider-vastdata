@@ -32,12 +32,13 @@ import (
 // validValues are values for attributes that a validator or PrepareDesiredState checks in
 // code rather than through a schema validator synth can probe.
 var validValues = map[string]map[string]func(variant int) any{
-	"compute_cluster_control":         {"action": oneOf("start", "stop")},
-	"encryption_group_control":        {"action": oneOf("revoke", "deactivate")},
-	"tenant_encryption_group_control": {"action": oneOf("revoke", "deactivate")},
-	"nfs_certificate":                 {"certificate": pemCertificate},
-	"s3_certificate":                  {"certificate": pemCertificate},
-	"vms_certificate":                 {"certificate": pemCertificate},
+	"compute_cluster_control":           {"action": oneOf("start", "stop")},
+	"encryption_group_control":          {"action": oneOf("revoke", "deactivate")},
+	"tenant_encryption_group_control":   {"action": oneOf("revoke", "deactivate")},
+	"nfs_certificate":                   {"certificate": pemCertificate},
+	"s3_certificate":                    {"certificate": pemCertificate},
+	"vms_certificate":                   {"certificate": pemCertificate},
+	"de_mtls_authentication_credential": {"kubeconfig_data": kubeconfig},
 }
 
 func oneOf(values ...string) func(int) any {
