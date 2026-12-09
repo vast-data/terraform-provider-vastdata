@@ -83,6 +83,11 @@ func (m *VipPool) API(rest *VMSRest) VastResourceAPIWithContext {
 func (m *VipPool) CreateResource(ctx context.Context, rest *VMSRest) (DisplayableRecord, error) {
 	ts := m.tfstate
 	createParams := ts.GetCreateParams()
+	// TERF-333: VMS creates an All Tenants pool only for an explicit "tenant_id": null;
+	// GetCreateParams drops nulls, and an absent key binds the pool to the default tenant.
+	if _, ok := createParams["tenant_id"]; !ok {
+		createParams["tenant_id"] = nil
+	}
 
 	ipsCount := createParams["ips_count"]
 	if ipsCount != nil {
