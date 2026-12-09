@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/hashicorp/terraform-plugin-framework/resource"
@@ -49,6 +51,35 @@ func NewResourceLifecycle(rest *VMSRest, name string) *ResourceLifecycle {
 
 func (l *ResourceLifecycle) stageErr(stage string, err error) error {
 	return fmt.Errorf("%s[%s]: %w", stage, l.Name, err)
+}
+
+// changedCreateOnlySecrets lists create-only write-only secrets whose fingerprint
+// differs from the known prior one. GetUpdateParams never sends create-only fields,
+// so updating would report success while the server keeps the old secret (TERF-334).
+// A null prior fingerprint (after import) is being recorded, not changed.
+func changedCreateOnlySecrets(current, desired is.ResourceState) []string {
+	if is.IsNilState(current) || is.IsNilState(desired) {
+		return nil
+	}
+	hints := desired.StateHints()
+	if hints == nil {
+		return nil
+	}
+	var out []string
+	for _, field := range hints.WriteOnlyMD5Fields {
+		if !slices.Contains(hints.CreateOnlyFields, field) {
+			continue
+		}
+		md5Field := field + "_md5"
+		prior := current.RawValues()[md5Field]
+		if prior == nil || prior.IsNull() || prior.IsUnknown() {
+			continue
+		}
+		if want := desired.RawValues()[md5Field]; want == nil || !want.Equal(prior) {
+			out = append(out, field)
+		}
+	}
+	return out
 }
 
 func asRecord(d DisplayableRecord) Record {
@@ -320,6 +351,11 @@ func (l *ResourceLifecycle) Update(ctx context.Context, current, desired Resourc
 		desiredState = desired.TfState()
 		record       DisplayableRecord
 	)
+
+	if changed := changedCreateOnlySecrets(currentState, desiredState); len(changed) > 0 {
+		return l.stageErr("update", fmt.Errorf(
+			"%s changed but cannot be updated in place; the resource must be replaced", strings.Join(changed, ", ")))
+	}
 
 	if err = l.runPrepareUpdateResource(ctx, current, desired); err != nil {
 		return l.stageErr("PrepareUpdateResource", err)

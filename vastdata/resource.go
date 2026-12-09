@@ -14,6 +14,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	rschema "github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-go/tfprotov6"
@@ -279,6 +280,66 @@ func (r *Resource) modifyPlanImpl(ctx context.Context, req resource.ModifyPlanRe
 				fmt.Sprintf("ModifyPlanResource[%q]", r.managerName),
 				err.Error(),
 			)
+		}
+	}
+
+	requiresReplaceForModifiedAttrs(ctx, req, resp)
+}
+
+// requiresReplaceForModifiedAttrs runs again the plan modifiers of top-level string
+// attributes that ModifyPlan changed and adds the replacements they ask for. The
+// framework runs attribute plan modifiers before ModifyPlan, so a RequiresReplace on a
+// value computed here (license_key_md5) never triggers on its own.
+// Only RequiresReplace is taken from the modifiers; the planned values are kept.
+func requiresReplaceForModifiedAttrs(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+	if req.State.Raw.IsNull() || req.Plan.Raw.IsNull() || resp.Plan.Raw.IsNull() || resp.Diagnostics.HasError() {
+		return
+	}
+	sch, ok := req.Plan.Schema.(rschema.Schema)
+	if !ok {
+		return
+	}
+	for k, a := range sch.Attributes {
+		sa, ok := a.(rschema.StringAttribute)
+		if !ok || len(sa.PlanModifiers) == 0 {
+			continue
+		}
+		p := path.Root(k)
+		var proposed, planned, configured, prior types.String
+		diags := req.Plan.GetAttribute(ctx, p, &proposed)
+		diags.Append(resp.Plan.GetAttribute(ctx, p, &planned)...)
+		if diags.HasError() {
+			resp.Diagnostics.Append(diags...)
+			return
+		}
+		if planned.Equal(proposed) {
+			continue
+		}
+		diags.Append(req.Config.GetAttribute(ctx, p, &configured)...)
+		diags.Append(req.State.GetAttribute(ctx, p, &prior)...)
+		if diags.HasError() {
+			resp.Diagnostics.Append(diags...)
+			return
+		}
+		mreq := planmodifier.StringRequest{
+			Path:           p,
+			PathExpression: p.Expression(),
+			Config:         req.Config,
+			ConfigValue:    configured,
+			Plan:           resp.Plan,
+			PlanValue:      planned,
+			State:          req.State,
+			StateValue:     prior,
+			Private:        req.Private,
+		}
+		for _, m := range sa.PlanModifiers {
+			mresp := &planmodifier.StringResponse{PlanValue: planned, Private: resp.Private}
+			m.PlanModifyString(ctx, mreq, mresp)
+			resp.Diagnostics.Append(mresp.Diagnostics...)
+			if mresp.RequiresReplace {
+				resp.RequiresReplace = append(resp.RequiresReplace, p)
+				break
+			}
 		}
 	}
 }

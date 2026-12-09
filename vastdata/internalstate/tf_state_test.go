@@ -509,6 +509,80 @@ func TestGetFilteredValues_PrimitivesOnly(t *testing.T) {
 	}, got)
 }
 
+// TERF-335: SearchPrimitivesOnly and SearchEmpty restrict values; in an OR they must not
+// match attributes the other flags reject (computed-only ones here).
+func TestGetFilteredValues_ValueFlagsDoNotMatchAttributes(t *testing.T) {
+	state := &TFState{
+		Raw: map[string]attr.Value{
+			"name":     types.StringValue("alpha"),
+			"capacity": types.StringValue("UNLIMITED"),
+			"empty":    types.StringNull(),
+		},
+		Meta: map[string]attrMeta{
+			"name":     {Optional: true},
+			"capacity": {Computed: true},
+			"empty":    {Optional: true},
+		},
+		TypeMap: map[string]attr.Type{
+			"name": types.StringType, "capacity": types.StringType, "empty": types.StringType,
+		},
+		Enabled: true,
+	}
+
+	assert.Equal(t, map[string]any{"name": "alpha"},
+		state.GetFilteredValues(FilterOr, nil, SearchOptional, SearchPrimitivesOnly))
+	assert.Equal(t, map[string]any{"name": "alpha", "empty": nil},
+		state.GetFilteredValues(FilterOr, nil, SearchEmpty, SearchOptional, SearchPrimitivesOnly))
+	assert.Equal(t, map[string]any{"name": "alpha"},
+		state.GetFilteredValues(FilterAnd, nil, SearchOptional, SearchPrimitivesOnly))
+	assert.Equal(t, map[string]any{"name": "alpha", "capacity": "UNLIMITED"},
+		state.GetFilteredValues(FilterOr, nil, SearchPrimitivesOnly), "no attribute flag: every attribute")
+}
+
+// TERF-335: a resource whose attributes are all computed except a write-only secret
+// (vastdata_license) is searched by id and guid only. Computed values, provider-only
+// fingerprints and secrets are never search filters.
+func TestGetGenericSearchParams_OnlyConfigurableFields(t *testing.T) {
+	schema := rschema.Schema{Attributes: map[string]rschema.Attribute{
+		"id":          rschema.Int64Attribute{Computed: true},
+		"guid":        rschema.StringAttribute{Computed: true},
+		"license_key": rschema.StringAttribute{Required: true, WriteOnly: true, Sensitive: true},
+		"capacity":    rschema.StringAttribute{Computed: true},
+		"cpu_cores":   rschema.StringAttribute{Computed: true},
+		"key_md5":     rschema.StringAttribute{Computed: true},
+	}}
+	state := NewTFStateMust(map[string]attr.Value{
+		"id":          types.Int64Value(21),
+		"guid":        types.StringValue("b9c61d1a"),
+		"license_key": types.StringNull(),
+		"capacity":    types.StringValue("UNLIMITED"),
+		"cpu_cores":   types.StringValue("UNLIMITED"),
+		"key_md5":     types.StringValue("4b2b190a"),
+	}, schema, &TFStateHints{SensitiveFields: []string{"license_key"}})
+
+	assert.Equal(t, vast_client.Params{"id": int64(21), "guid": "b9c61d1a"},
+		state.GetGenericSearchParams(context.Background()))
+}
+
+// The last-resort search by optional fields never puts a secret in the URL.
+func TestGetGenericSearchParams_OptionalFallbackSkipsSensitiveFields(t *testing.T) {
+	schema := rschema.Schema{Attributes: map[string]rschema.Attribute{
+		"id":       rschema.Int64Attribute{Computed: true},
+		"label":    rschema.StringAttribute{Optional: true},
+		"token":    rschema.StringAttribute{Optional: true, Sensitive: true},
+		"computed": rschema.StringAttribute{Computed: true},
+	}}
+	state := NewTFStateMust(map[string]attr.Value{
+		"id":       types.Int64Value(3),
+		"label":    types.StringValue("l"),
+		"token":    types.StringValue("secret"),
+		"computed": types.StringValue("c"),
+	}, schema, &TFStateHints{SensitiveFields: []string{"token"}})
+
+	assert.Equal(t, vast_client.Params{"id": int64(3), "label": "l"},
+		state.GetGenericSearchParams(context.Background()))
+}
+
 func TestGetFilteredValues2(t *testing.T) {
 	tests := []struct {
 		name   string

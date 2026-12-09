@@ -205,7 +205,8 @@ func TestDatasourceReadImpl_KeepsTerraformBehaviour(t *testing.T) {
 		},
 		"empty search params": {
 			log: []string{"PrepareRead"}, summary: `empty "ds" datasource.`,
-			detail: "At least one field must be set: [extra id name state]",
+			// Computed-only fields cannot be set in configuration, so they are not offered (TERF-335).
+			detail: "At least one field must be set: [id name]",
 		},
 		"empty search params allowed": {
 			log:   []string{"PrepareRead", "Read", "Transform", "AfterRead"},

@@ -46,10 +46,13 @@ func TestSweep_WriteOnlyMD5Secrets(t *testing.T) {
 				var want string
 				require.NoError(t, rotated[field].As(&want))
 				assert.Equal(t, want, desired.String(field), "Update takes the secret from config")
+				// A rotated secret reaches the server: by replacing the resource, or in the
+				// update. A create-only secret is never patched, so only a replace applies it
+				// (TERF-334).
 				switch {
-				case res.Action != Update:
+				case res.Action == Replace:
 				case slices.Contains(f.hints.CreateOnlyFields, field):
-					assert.NotContains(t, desired.GetUpdateParams(priorSt), field, "a create-only secret is never patched")
+					t.Errorf("rotating create-only secret %s plans %s; only a replace sends it", field, res.Action)
 				default:
 					assert.Contains(t, desired.GetUpdateParams(priorSt), field, "a rotated secret is sent")
 				}

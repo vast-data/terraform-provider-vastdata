@@ -124,15 +124,16 @@ func (meta attrMeta) satisfyFieldFilterFlag(comb FilterTagCombination, flags ...
 			return !meta.WriteOnly
 		case SearchNotSearchable:
 			return !meta.Searchable
-		case SearchEmpty:
-			return false
-		case SearchPrimitivesOnly:
-			// This flag is enforced via type checks in callers (e.g., GetFilteredValues).
-			// It has no bearing on attribute metadata, so treat as neutral true here.
-			return true
 		default:
 			panic(fmt.Sprintf("unknown search context flag: %d", f))
 		}
+	}
+
+	flags = slices.DeleteFunc(slices.Clone(flags), func(f FieldFilterFlag) bool {
+		return f == SearchEmpty || f == SearchPrimitivesOnly
+	})
+	if len(flags) == 0 {
+		return true
 	}
 
 	switch comb {
@@ -946,12 +947,14 @@ func (s *TFState) GetGenericSearchParams(ctx context.Context) vast_client.Params
 		searchParams = sp
 	} else if sp := s.GetFilteredValues(
 		FilterOr,
-		nil,
+		&FieldSet{
+			Exclude: exclude,
+		},
 		SearchOptional,
 		SearchPrimitivesOnly,
 	); len(sp) > 0 {
 		// Get all optional fields that are primitive types (string, int, bool) for search.
-		logging.Debug(ctx, "++ 'search by all non-primitive fields'")
+		logging.Debug(ctx, "++ 'search by all optional primitive fields'")
 		searchParams = sp
 	}
 

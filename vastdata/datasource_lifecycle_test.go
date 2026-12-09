@@ -219,8 +219,8 @@ func TestDataSourceLifecycle_Read_EmptySearchParams(t *testing.T) {
 	if !errors.As(err, &empty) {
 		t.Fatalf("error = %v, want *EmptySearchParamsError", err)
 	}
-	if empty.Name != "ds" || !reflect.DeepEqual(empty.Available, []string{"id", "name", "state"}) {
-		t.Fatalf("EmptySearchParamsError = %+v, want name ds and the unset fields", empty)
+	if empty.Name != "ds" || !reflect.DeepEqual(empty.Available, []string{"id", "name"}) {
+		t.Fatalf("EmptySearchParamsError = %+v, want name ds and the unset settable fields", empty)
 	}
 	if got, want := log, []string{"PrepareRead"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("log = %v, want the read skipped", got)

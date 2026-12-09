@@ -1023,7 +1023,7 @@ func ContentMD5SchemaAttribute(sourceField string, requiresReplace bool) rschema
 		stringplanmodifier.UseStateForUnknown(),
 	}
 	if requiresReplace {
-		mods = append([]planmodifiers.String{stringplanmodifier.RequiresReplace()}, mods...)
+		mods = append([]planmodifiers.String{requiresReplaceIfFingerprinted(sourceField)}, mods...)
 	}
 	return rschema.StringAttribute{
 		Computed: true,
@@ -1033,6 +1033,19 @@ func ContentMD5SchemaAttribute(sourceField string, requiresReplace bool) rschema
 		),
 		PlanModifiers: mods,
 	}
+}
+
+// requiresReplaceIfFingerprinted replaces the resource when the fingerprint of
+// sourceField changes from a known one. A null prior fingerprint (after import)
+// is only recorded: the secret on the server is unknown, so it is not replaced.
+func requiresReplaceIfFingerprinted(sourceField string) planmodifiers.String {
+	desc := fmt.Sprintf("Changing %s replaces the resource.", sourceField)
+	return stringplanmodifier.RequiresReplaceIf(
+		func(_ context.Context, req planmodifiers.StringRequest, resp *stringplanmodifier.RequiresReplaceIfFuncResponse) {
+			resp.RequiresReplace = !req.StateValue.IsNull()
+		},
+		desc, desc,
+	)
 }
 
 // SetStateContentMD5 sets md5Field on st from ContentMD5Hex(sourceField).
