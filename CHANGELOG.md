@@ -31,13 +31,17 @@ NEW DATA SOURCES:
 
 ENHANCEMENTS:
 
-* **vastdata_tenant_client_metrics**: Add the ability to disable this resource.
+* **vastdata_tenant_client_metrics**: Add the ability to disable this resource (TERF-139).
+* **vastdata_vip_pool**, **vastdata_dns**: A standard create (without `allocate`) adopts an existing object with the same name instead of failing because it already exists.
 
 BUG FIXES:
 
 * **vastdata_topic**: Include `tenant_id` on topic show/delete so destroy works for non-default tenants (previously DELETE omitted `tenant_id`, got 404, and Terraform still reported Destruction complete).
-* **vastdata_view_policy**: Fixed refresh hanging or running out of memory when NFS IP list fields contain wide CIDRs (e.g. `0.0.0.0/0`, `10.0.0.0/8`, IPv6 `/64`). IP lists are now compared as merged address ranges instead of being expanded host-by-host. The same drift protection now also covers `read_only`, `read_write`, `s3_read_only`, `s3_read_write`, `smb_read_only`, `smb_read_write` and `trash_access` (TERF-233).
+* **vastdata_view_policy**: Fixed refresh hanging or running out of memory when NFS IP list fields contain wide CIDRs (e.g. `0.0.0.0/0`, `10.0.0.0/8`, IPv6 `/64`). IP lists are now compared as merged address ranges instead of being expanded host-by-host, and `*` (which VMS returns for `0.0.0.0/0` or `::/0`) matches a list holding only that full-family range. The same drift protection now also covers `read_only`, `read_write`, `s3_read_only`, `s3_read_write`, `smb_read_only`, `smb_read_write` and `trash_access` (TERF-233).
 * **vastdata_cluster_ekm**: Call `POST /clusters/{id}/set_certificates/` with the full EKM configuration on update instead of sending a partial diff to `add_ekm` (which omitted unchanged `encryption_type`, `ekm_servers`, and `ekm_auth_domain` and failed with HTTP 400 `INTERNAL encryption type does not allow following parameters`) (TERF-322).
+* **vastdata_view**: Destroy drops the view's database schemas first, so Kafka and DATABASE views can be deleted (TERF-299).
+* **vastdata_vip_pool**: A pool without `tenant_id` is created for all tenants; the provider now sends `"tenant_id": null`, which VMS requires, instead of omitting the key and binding the pool to the default tenant (TERF-333).
+* **vastdata_license**: Changing `license_key` replaces the license instead of planning an update that changed nothing (TERF-334), and a license deleted outside Terraform is planned for recreation (TERF-335).
 
 ## 4.1.1
 
